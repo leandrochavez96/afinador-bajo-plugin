@@ -1,0 +1,57 @@
+name: Compilar para Mac
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configurar
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+
+      - name: Compilar
+        run: cmake --build build --config Release -j 4
+
+      - name: Firmar (ad-hoc) y empaquetar
+        run: |
+          set -e
+          ART=build/AfinadorBajo_artefacts/Release
+          mkdir -p dist/AfinadorBajo
+          cp -R "$ART/AU/Afinador de bajo.component" dist/AfinadorBajo/
+          cp -R "$ART/VST3/Afinador de bajo.vst3" dist/AfinadorBajo/
+          cp "reaper/Afinador de bajo.jsfx" dist/AfinadorBajo/
+          cp INSTALAR.txt dist/AfinadorBajo/
+          codesign --force --deep -s - "dist/AfinadorBajo/Afinador de bajo.component"
+          codesign --force --deep -s - "dist/AfinadorBajo/Afinador de bajo.vst3"
+          cd dist && ditto -c -k --keepParent AfinadorBajo AfinadorBajo-mac.zip
+
+      - name: Validar AU con auval
+        continue-on-error: true
+        run: |
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          cp -R "dist/AfinadorBajo/Afinador de bajo.component" ~/Library/Audio/Plug-Ins/Components/
+          killall -9 AudioComponentRegistrar || true
+          sleep 3
+          auval -v aufx AfBj Prsn
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AfinadorBajo-mac
+          path: dist/AfinadorBajo-mac.zip
+
+      - name: Publicar descarga (release "ultima")
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete ultima -y --cleanup-tag || true
+          gh release create ultima dist/AfinadorBajo-mac.zip \
+            --title "Afinador de bajo (ultima compilacion)" \
+            --notes "Descomprime y sigue INSTALAR.txt" --target "${{ github.sha }}"

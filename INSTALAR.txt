@@ -1,0 +1,23 @@
+AFINADOR DE BAJO - Instalacion en Mac
+=====================================
+
+1) Copia los archivos:
+   - "Afinador de bajo.component"  ->  ~/Library/Audio/Plug-Ins/Components/   (Logic Pro)
+   - "Afinador de bajo.vst3"       ->  ~/Library/Audio/Plug-Ins/VST3/         (Reaper y otros)
+   - "Afinador de bajo.jsfx"       ->  carpeta Effects de Reaper (opcional; Options > Show REAPER resource path)
+
+   Para llegar a ~/Library: en el Finder, menu Ir > Ir a la carpeta... y pega la ruta.
+
+2) El plugin no esta firmado por Apple, asi que macOS lo bloquea la primera vez.
+   Abre la app Terminal y pega estas dos lineas:
+
+   xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/Components/"Afinador de bajo.component"
+   xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/"Afinador de bajo.vst3"
+
+3) Logic Pro: abre Logic > Ajustes > Gestor de plugins (Plug-in Manager), busca
+   "Afinador de bajo" (fabricante "Personal") y pulsa "Reiniciar y volver a escanear" si no aparece.
+   En la pista del bajo: Audio FX > Personal > Afinador de bajo.
+
+   Reaper: Options > Preferences > Plug-ins > VST > "Re-scan". Luego FX > "Afinador de bajo".
+
+Controles: La (A4) 430-450 Hz, canal (mezcla / entrada 1 / entrada 2), silenciar salida.

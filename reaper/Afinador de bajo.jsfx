@@ -1,0 +1,193 @@
+desc:Afinador de bajo (Bass Tuner)
+//tags: analysis tuner bass
+//author: Claude, para uso personal
+// Afinador cromatico pensado para bajo (B0 a C4). Deteccion YIN sobre senal diezmada.
+
+slider1:440<430,450,0.5>La (A4) Hz
+slider2:0<0,2,1{Mezcla L+R,Solo izquierdo (entrada 1),Solo derecho (entrada 2)}>Canal de entrada
+slider3:0<0,1,1{Pasar audio,Silenciar salida}>Salida
+slider4:3<1,10,0.5>Tolerancia "afinado" (cents)
+
+in_pin:left
+in_pin:right
+out_pin:left
+out_pin:right
+
+@init
+DS = max(1, floor(srate / 12000 + 0.5)); // diezmado a ~12 kHz
+N = 2048;          // muestras diezmadas analizadas
+HOP = 768;         // analizar cada HOP muestras diezmadas
+ring = 0;          // memoria: ring[0..N-1]
+work = N;          // work[0..N-1]
+dif  = 2*N;        // dif[0..N]
+cmn  = 3*N + 8;    // cmn[0..N]
+hist = 4*N + 16;   // hist[0..4]
+srt  = 4*N + 32;   // srt[0..4]
+wpos = 0; cnt = 0; dsc = 0;
+lp1 = 0; lp2 = 0; hpx = 0; hpy = 0;
+freq = 0; hn = 0; env = 0;
+A4 = slider1;
+lpc = 1 - exp(-2*$pi*1000/srate);
+hpc = exp(-2*$pi*20/srate);
+
+function notename(n) (
+  n == 0 ? "C" : n == 1 ? "C#" : n == 2 ? "D" : n == 3 ? "D#" :
+  n == 4 ? "E" : n == 5 ? "F" : n == 6 ? "F#" : n == 7 ? "G" :
+  n == 8 ? "G#" : n == 9 ? "A" : n == 10 ? "A#" : "B";
+);
+
+function analyze()
+  local(i, j, t, s, v, rms, sr2, maxLag, minLag, W, run, tau, best, bt, a, b, z, den, shift, f, tmp)
+(
+  // copiar ring en orden cronologico
+  i = 0; j = wpos;
+  loop(N, work[i] = ring[j]; i += 1; j += 1; j >= N ? (j = 0;); );
+  rms = 0; i = 0;
+  loop(N, rms += work[i]*work[i]; i += 1; );
+  rms = sqrt(rms / N);
+  rms < 0.002 ? (
+    hn = 0; freq = 0;
+  ) : (
+    sr2 = srate / DS;
+    maxLag = min(floor(sr2 / 26), floor(N/2));
+    minLag = floor(sr2 / 500);
+    W = N - maxLag;
+    t = 1;
+    loop(maxLag,
+      s = 0; i = 0;
+      loop(W, v = work[i] - work[i+t]; s += v*v; i += 1; );
+      dif[t] = s;
+      t += 1;
+    );
+    cmn[0] = 1; run = 0; t = 1;
+    loop(maxLag,
+      run += dif[t];
+      cmn[t] = run > 0 ? dif[t] * t / run : 1;
+      t += 1;
+    );
+    tau = -1; t = minLag;
+    while (tau < 0 && t <= maxLag) (
+      cmn[t] < 0.12 ? (
+        while (t + 1 <= maxLag && cmn[t+1] < cmn[t]) ( t += 1; );
+        tau = t;
+      );
+      t += 1;
+    );
+    tau < 0 ? (
+      best = 1; bt = -1; t = minLag;
+      loop(maxLag - minLag + 1, cmn[t] < best ? (best = cmn[t]; bt = t;); t += 1; );
+      best < 0.25 ? (tau = bt;);
+    );
+    tau > 1 && tau < maxLag ? (
+      a = cmn[tau-1]; b = cmn[tau]; z = cmn[tau+1];
+      den = a + z - 2*b;
+      shift = den != 0 ? (a - z) / (2*den) : 0;
+      f = sr2 / (tau + shift);
+      // mediana de las ultimas 5 lecturas
+      i = 4; loop(4, hist[i] = hist[i-1]; i -= 1; );
+      hist[0] = f; hn = min(hn + 1, 5);
+      i = 0; loop(hn, srt[i] = hist[i]; i += 1; );
+      i = 1;
+      loop(hn - 1,
+        j = i;
+        while (j > 0 && srt[j-1] > srt[j]) ( tmp = srt[j]; srt[j] = srt[j-1]; srt[j-1] = tmp; j -= 1; );
+        i += 1;
+      );
+      freq = srt[floor(hn/2)];
+    );
+  );
+);
+
+@slider
+A4 = slider1;
+
+@block
+lpc = 1 - exp(-2*$pi*1000/srate);
+hpc = exp(-2*$pi*20/srate);
+cnt >= HOP ? ( cnt = 0; analyze(); );
+
+@sample
+x = slider2 == 1 ? spl0 : slider2 == 2 ? spl1 : (spl0 + spl1) * 0.5;
+// paso alto ~20 Hz
+hpy = hpc * (hpy + x - hpx); hpx = x;
+// dos paso bajos ~1 kHz antes de diezmar
+lp1 += lpc * (hpy - lp1);
+lp2 += lpc * (lp1 - lp2);
+dsc += 1;
+dsc >= DS ? (
+  dsc = 0;
+  ring[wpos] = lp2;
+  wpos += 1; wpos >= N ? (wpos = 0;);
+  cnt += 1;
+);
+env = max(abs(x), env * 0.9999);
+slider3 ? ( spl0 = 0; spl1 = 0; );
+
+@gfx 560 300
+gfx_r = 0.05; gfx_g = 0.06; gfx_b = 0.07; gfx_a = 1;
+gfx_rect(0, 0, gfx_w, gfx_h);
+cx = gfx_w / 2;
+
+freq > 0 ? (
+  midi = 69 + 12 * log(freq / A4) / log(2);
+  m = floor(midi + 0.5);
+  cents = (midi - m) * 100;
+  tol = slider4;
+  abs(cents) <= tol ? ( cr = 0.24; cg = 0.86; cb = 0.52; ) :
+  abs(cents) <= 15  ? ( cr = 1.0;  cg = 0.69; cb = 0.13; ) :
+                      ( cr = 1.0;  cg = 0.30; cb = 0.37; );
+
+  // nombre de nota
+  gfx_setfont(1, "Arial", min(gfx_h * 0.42, 140), 'b');
+  strcpy(#nm, notename(m % 12));
+  gfx_measurestr(#nm, nw, nh);
+  gfx_r = cr; gfx_g = cg; gfx_b = cb;
+  gfx_x = cx - nw/2 - 12; gfx_y = gfx_h * 0.04;
+  gfx_drawstr(#nm);
+  gfx_setfont(2, "Arial", min(gfx_h * 0.12, 36));
+  gfx_r = gfx_g = gfx_b = 0.55;
+  gfx_x = cx + nw/2 - 8; gfx_y = gfx_h * 0.04 + nh * 0.62;
+  gfx_drawnumber(floor(m/12) - 1, 0);
+
+  // escala
+  sy = gfx_h * 0.62; sw = gfx_w * 0.86; sx = (gfx_w - sw) / 2;
+  c = -50;
+  loop(11,
+    tx = sx + (c + 50) / 100 * sw;
+    c == 0 ? ( gfx_r = 0.24; gfx_g = 0.86; gfx_b = 0.52; gfx_rect(tx - 1, sy - 22, 3, 44); )
+           : ( gfx_r = gfx_g = gfx_b = 0.25; gfx_rect(tx, sy - 12, 2, 24); );
+    c += 10;
+  );
+  nx = sx + (max(-50, min(50, cents)) + 50) / 100 * sw;
+  gfx_r = cr; gfx_g = cg; gfx_b = cb;
+  gfx_rect(nx - 3, sy - 30, 6, 60);
+
+  // textos
+  gfx_setfont(3, "Arial", min(gfx_h * 0.09, 22), 'b');
+  abs(cents) <= tol ? (
+    strcpy(#t, "AFINADO");
+  ) : cents > 0 ? (
+    sprintf(#t, "+%.1f cents  (afloja)", cents);
+  ) : (
+    sprintf(#t, "%.1f cents  (tensa)", cents);
+  );
+  gfx_measurestr(#t, tw, th);
+  gfx_x = cx - tw/2; gfx_y = sy + 38; gfx_drawstr(#t);
+
+  gfx_setfont(4, "Arial", min(gfx_h * 0.065, 16));
+  sprintf(#f, "%.2f Hz   objetivo %.2f Hz", freq, A4 * 2 ^ ((m - 69) / 12));
+  gfx_measurestr(#f, fw, fh);
+  gfx_r = gfx_g = gfx_b = 0.55;
+  gfx_x = cx - fw/2; gfx_y = sy + 38 + th + 6; gfx_drawstr(#f);
+) : (
+  gfx_setfont(3, "Arial", 22, 'b');
+  gfx_r = gfx_g = gfx_b = 0.5;
+  strcpy(#t, "Toca una cuerda...");
+  gfx_measurestr(#t, tw, th);
+  gfx_x = cx - tw/2; gfx_y = gfx_h/2 - th; gfx_drawstr(#t);
+);
+
+// medidor de nivel
+lv = min(1, env * 2);
+gfx_r = gfx_g = gfx_b = 0.15; gfx_rect(0, gfx_h - 6, gfx_w, 6);
+gfx_r = 0.24; gfx_g = 0.86; gfx_b = 0.52; gfx_rect(0, gfx_h - 6, gfx_w * lv, 6);
